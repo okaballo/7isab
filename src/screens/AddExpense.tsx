@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../db/schema';
+import { itemReport, pickedNote, type Picked } from '../lib/items';
 import { createPortal } from 'react-dom';
-import { IconCheck } from '@tabler/icons-react';
+import { IconCheck, IconX } from '@tabler/icons-react';
 import type { Budget } from '../db/hooks';
 import { getLastEnvelope, setLastEnvelope } from '../db/hooks';
 import { addExpense, addExpenseWithTransfer, assignToEnvelope, updateExpense } from '../db/actions';
@@ -21,6 +24,17 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
   );
   const [amount, setAmount] = useState(editing ? toInput(editing.amount) : '');
   const [note, setNote] = useState(editing?.note ?? '');
+  const [picked, setPicked] = useState<Picked[]>([]);
+  // Your most bought items that have a known price, from recent expenses.
+  const quick = useLiveQuery(async () =>
+    itemReport(await db.expenses.orderBy('date').reverse().limit(400).toArray()).filter((r) => r.last).slice(0, 12), []) ?? [];
+  const tap = (name: string, price: number) => {
+    setPicked((p) => [...p, { name, price }]);
+    setAmount((a) => {
+      const base = a.replace(/[−.]$/, ''); // a dangling "−" would subtract the item
+      return (base && !base.endsWith('+') ? `${base}+` : base) + toInput(price);
+    });
+  };
   const today = todayISO();
   const [date, setDate] = useState(editing?.date ?? (today < period.startDate ? period.startDate : today));
   const [stage, setStage] = useState<'form' | 'overdraw' | 'done'>('form');
@@ -38,7 +52,8 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
     .filter((v) => v.env.id !== envelopeId && v.stats.remaining >= shortfall && !(v.env.type === 'fixed' && !v.paid))
     .sort((a, b) => b.stats.remaining - a.stats.remaining);
 
-  const record = { periodId: period.id!, envelopeId, amount: minor, note: note.trim() || undefined, date };
+  const fullNote = [pickedNote(picked, amount), note.trim()].filter(Boolean).join('، ');
+  const record = { periodId: period.id!, envelopeId, amount: minor, note: fullNote || undefined, date };
 
   const done = () => {
     setLastEnvelope(envelopeId);
@@ -94,10 +109,28 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
           </div>
 
           <div style={{ display: 'flex', gap: 10 }}>
-            <input aria-label="Note" placeholder="What? e.g. لبن 60، عيش 20" dir="auto" value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
+            <input aria-label="Note" placeholder={picked.length ? "Anything else? (optional)" : "What? e.g. لبن 60، عيش 20"} dir="auto" value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
             <input aria-label="Date" type="date" value={date} min={period.startDate} max={period.endDate} style={{ width: 150 }}
               onChange={(e) => e.target.value && setDate(e.target.value)} />
           </div>
+
+          {quick.length > 0 && (
+            <div className="picker quick" aria-label="Tap what you bought">
+              {quick.map((q) => (
+                <button key={q.name} type="button" className="raised pressable quick-item" dir="auto" onClick={() => tap(q.name, q.last!)}>
+                  {q.name} <span className="muted">{toInput(q.last!)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {picked.length > 0 && (
+            <div className="row small" style={{ gap: 8 }}>
+              <span dir="auto" className="muted">{pickedNote(picked, amount)}</span>
+              <button type="button" className="icon-btn" aria-label="Clear tapped items" onClick={() => { setPicked([]); setAmount(''); }}>
+                <IconX size={16} stroke={1.75} color="var(--green-500)" />
+              </button>
+            </div>
+          )}
 
           <Keypad value={amount} onChange={setAmount} />
           {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}

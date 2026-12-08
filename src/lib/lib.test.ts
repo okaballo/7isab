@@ -6,7 +6,7 @@ import { buildAlerts, envelopeStatus } from './alerts';
 import { applyRollover, leftover, type PlanItem } from './rollover';
 import { insights } from './insights';
 import { evalAmount, pressKey } from '../components/Keypad';
-import { itemReport, normalize, parseNote, periodWeeks } from './items';
+import { itemReport, normalize, parseNote, periodWeeks, pickedNote } from './items';
 import type { Envelope } from './types';
 
 const env = (o: Partial<Envelope> = {}): Envelope => ({
@@ -186,10 +186,17 @@ describe('item report', () => {
       { amount: 3_000, note: 'cofee' },
       { amount: 999, note: undefined },
     ]);
-    expect(r[0]).toEqual({ name: 'لبن بودرة', count: 2, total: 24_000, estimated: false });
+    expect(r[0]).toEqual({ name: 'لبن بودرة', count: 2, total: 24_000, estimated: false, last: 12_000 });
     const bread = r.find((x) => x.name === 'عيش')!;
-    expect(bread).toEqual({ name: 'عيش', count: 2, total: 2_000 + 2_500, estimated: true });
+    expect(bread).toEqual({ name: 'عيش', count: 2, total: 2_000 + 2_500, estimated: true, last: 2_000 }); // split share isn't a known price
     expect(r.find((x) => x.name === 'coffee')).toMatchObject({ count: 2, total: 6_000 });
+  });
+  it('remembers the latest price', () => {
+    const r = itemReport([
+      { amount: 13_000, note: 'لبن 130', date: '2026-12-05', createdAt: 'b' },
+      { amount: 12_000, note: 'لبن', date: '2026-12-01', createdAt: 'a' },
+    ]);
+    expect(r[0].last).toBe(13_000);
   });
   it('parses prices and currency words', () => {
     expect(parseNote('milk 25 EGP + bread 5')).toEqual([{ name: 'milk', price: 2_500 }, { name: 'bread', price: 500 }]);
@@ -216,5 +223,18 @@ describe('keypad sums', () => {
     expect(type(['6', '0', '+', '−', '2', '0'])).toBe('60−20');
     expect(type(['1', '.', '5', '5', '5', '+', '0', '7'])).toBe('1.55+7');
     expect(type(['6', '0', '+', '2', '0', '='])).toBe('80');
+  });
+});
+
+describe('tapped items', () => {
+  const picked = [{ name: 'لبن بودرة', price: 12_000 }, { name: 'عيش', price: 2_000 }];
+  it('saves the prices from the keypad sum, including fixed ones', () => {
+    expect(pickedNote(picked, '120+20')).toBe('لبن بودرة 120، عيش 20');
+    expect(pickedNote(picked, '120+25')).toBe('لبن بودرة 120، عيش 25');
+    expect(pickedNote(picked, '50+120+20')).toBe('لبن بودرة 120، عيش 20'); // typed 50 first for something else
+  });
+  it('falls back to names when the sum no longer lines up', () => {
+    expect(pickedNote(picked, '140')).toBe('لبن بودرة، عيش');
+    expect(pickedNote(picked, '120+20−5')).toBe('لبن بودرة، عيش');
   });
 });

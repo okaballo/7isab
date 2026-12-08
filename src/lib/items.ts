@@ -70,10 +70,12 @@ export interface ItemRow {
   total: number;
   /** true when part of the total was an equal split of a multi-item expense */
   estimated: boolean;
+  /** Exact price paid the most recent time it had one (minor units). */
+  last?: number;
 }
 
-export function itemReport(expenses: Pick<Expense, 'amount' | 'note'>[]): ItemRow[] {
-  const groups: { key: string; spellings: Map<string, number>; count: number; total: number; estimated: boolean }[] = [];
+export function itemReport(expenses: (Pick<Expense, 'amount' | 'note'> & Partial<Pick<Expense, 'date' | 'createdAt'>>)[]): ItemRow[] {
+  const groups: { key: string; spellings: Map<string, number>; count: number; total: number; estimated: boolean; last?: number; lastAt: string }[] = [];
   for (const e of expenses) {
     if (!e.note) continue;
     const items = parseNote(e.note);
@@ -84,12 +86,15 @@ export function itemReport(expenses: Pick<Expense, 'amount' | 'note'>[]): ItemRo
     for (const it of items) {
       const key = normalize(it.name);
       let g = groups.find((x) => similar(x.key, key));
-      if (!g) groups.push((g = { key, spellings: new Map(), count: 0, total: 0, estimated: false }));
+      if (!g) groups.push((g = { key, spellings: new Map(), count: 0, total: 0, estimated: false, lastAt: '' }));
       g.spellings.set(it.name, (g.spellings.get(it.name) ?? 0) + 1);
       g.count++;
       // One unpriced item gets the exact remainder; several share it equally, which is a guess.
       g.total += it.price ?? share;
       if (it.price === undefined && unpriced > 1) g.estimated = true;
+      const exact = it.price ?? (unpriced === 1 ? Math.round(share) : undefined);
+      const at = `${e.date ?? ''}${e.createdAt ?? ''}`;
+      if (exact !== undefined && exact > 0 && at >= g.lastAt) { g.last = exact; g.lastAt = at; }
     }
   }
   return groups
@@ -98,6 +103,7 @@ export function itemReport(expenses: Pick<Expense, 'amount' | 'note'>[]): ItemRo
       count: g.count,
       total: Math.round(g.total),
       estimated: g.estimated,
+      ...(g.last !== undefined && { last: g.last }),
     }))
     .sort((a, b) => b.count - a.count || b.total - a.total);
 }
@@ -110,4 +116,21 @@ export function periodWeeks(startDate: string, endDate: string): { start: string
     out.push({ start: iso(d), end: end < endDate ? end : endDate });
   }
   return out;
+}
+
+export interface Picked { name: string; price: number }
+
+/**
+ * Note text for tapped items. Their prices come from the last keypad terms (so a price you fixed with the keypad
+ * is saved), when the sum is a plain "a+b+c". Otherwise names only: the report then splits the cost evenly.
+ */
+export function pickedNote(picked: Picked[], amount: string): string {
+  const terms = amount.split('+');
+  const usable = !amount.includes('−') && terms.length >= picked.length;
+  return picked
+    .map((p, i) => {
+      const t = usable ? Number(terms[terms.length - picked.length + i]) : NaN;
+      return usable && t > 0 ? `${p.name} ${t}` : p.name;
+    })
+    .join('، ');
 }
