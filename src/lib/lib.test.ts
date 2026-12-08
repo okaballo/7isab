@@ -6,7 +6,7 @@ import { buildAlerts, envelopeStatus } from './alerts';
 import { applyRollover, leftover, type PlanItem } from './rollover';
 import { insights } from './insights';
 import { evalAmount, pressKey } from '../components/Keypad';
-import { itemReport, normalize, parseNote, periodWeeks, pickedNote } from './items';
+import { itemReport, matches, normalize, parseNote, periodWeeks, pickedNote } from './items';
 import type { Envelope } from './types';
 
 const env = (o: Partial<Envelope> = {}): Envelope => ({
@@ -236,5 +236,15 @@ describe('tapped items', () => {
   it('falls back to names when the sum no longer lines up', () => {
     expect(pickedNote(picked, '140')).toBe('لبن بودرة، عيش');
     expect(pickedNote(picked, '120+20−5')).toBe('لبن بودرة، عيش');
+  });
+});
+
+describe('item search', () => {
+  it('matches while typing, ignoring spelling variants', () => {
+    expect(matches('لبن بودرة', 'لب')).toBe(true);
+    expect(matches('لبن بودره', 'بودرة')).toBe(true);
+    expect(matches('لبن بودرة', 'اللبن')).toBe(true);
+    expect(matches('بيض', 'لبن')).toBe(false);
+    expect(matches('Milk powder', 'pow mi')).toBe(true);
   });
 });

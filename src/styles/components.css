@@ -68,8 +68,10 @@
 /* Envelope picker (horizontal) */
 .picker { display: flex; gap: 10px; overflow-x: auto; padding: 8px 4px 12px; margin: 0 -4px; scrollbar-width: none; }
 .picker::-webkit-scrollbar { display: none; }
-.quick { padding-top: 12px; padding-bottom: 6px; }
-.quick-item { flex-shrink: 0; min-height: 40px; padding: 0 14px; border-radius: var(--r-chip); font-size: 14px; color: var(--green-900); white-space: nowrap; }
+.item-results { margin-top: 8px; max-height: 176px; overflow-y: auto; border-radius: var(--r-card); padding: 4px 0; }
+.item-results.all { max-height: 55vh; }
+.item-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px; font-size: 15px; color: var(--green-900); text-align: start; }
+.item-row + .item-row { border-top: 1px solid var(--sand-300); }
 
 /* Segmented */
 .segmented { display: flex; gap: 10px; }

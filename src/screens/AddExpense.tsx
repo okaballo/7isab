@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/schema';
-import { itemReport, pickedNote, type Picked } from '../lib/items';
+import { itemReport, matches, pickedNote, type ItemRow, type Picked } from '../lib/items';
 import { createPortal } from 'react-dom';
-import { IconCheck, IconX } from '@tabler/icons-react';
+import { IconCheck, IconList, IconPlus, IconSearch, IconX } from '@tabler/icons-react';
 import type { Budget } from '../db/hooks';
 import { getLastEnvelope, setLastEnvelope } from '../db/hooks';
 import { addExpense, addExpenseWithTransfer, assignToEnvelope, updateExpense } from '../db/actions';
@@ -25,9 +25,12 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
   const [amount, setAmount] = useState(editing ? toInput(editing.amount) : '');
   const [note, setNote] = useState(editing?.note ?? '');
   const [picked, setPicked] = useState<Picked[]>([]);
-  // Your most bought items that have a known price, from recent expenses.
-  const quick = useLiveQuery(async () =>
-    itemReport(await db.expenses.orderBy('date').reverse().limit(400).toArray()).filter((r) => r.last).slice(0, 12), []) ?? [];
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  // Everything you've bought with a known price, most bought first (from recent expenses).
+  const items = useLiveQuery(async () =>
+    itemReport(await db.expenses.orderBy('date').reverse().limit(1000).toArray()).filter((r) => r.last), []) ?? [];
+  const found = query.trim() ? items.filter((r) => matches(r.name, query)) : [];
   const tap = (name: string, price: number) => {
     setPicked((p) => [...p, { name, price }]);
     setAmount((a) => {
@@ -114,13 +117,24 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
               onChange={(e) => e.target.value && setDate(e.target.value)} />
           </div>
 
-          {quick.length > 0 && (
-            <div className="picker quick" aria-label="Tap what you bought">
-              {quick.map((q) => (
-                <button key={q.name} type="button" className="raised pressable quick-item" dir="auto" onClick={() => tap(q.name, q.last!)}>
-                  {q.name} <span className="muted">{toInput(q.last!)}</span>
-                </button>
-              ))}
+          {items.length > 0 && (
+            <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+              <div style={{ position: 'relative', flex: 1 }}>
+                <IconSearch size={16} stroke={1.75} color="var(--green-500)" style={{ position: 'absolute', insetInlineStart: 12, top: '50%', transform: 'translateY(-50%)' }} aria-hidden />
+                <input aria-label="Search what you bought" placeholder="Search items… ابحث" dir="auto" value={query} style={{ paddingInlineStart: 34 }}
+                  onChange={(e) => setQuery(e.target.value)} />
+              </div>
+              <button type="button" className="raised pressable icon-btn" aria-label={`Show all ${items.length} items`} onClick={() => setShowAll(true)}>
+                <IconList size={18} stroke={1.75} />
+              </button>
+            </div>
+          )}
+          {query.trim() && (
+            <div className="inset item-results">
+              <ItemRows rows={found} picked={picked} onTap={(r) => { tap(r.name, r.last!); setQuery(''); }} />
+              <button type="button" className="item-row" dir="auto" onClick={() => { setNote((n) => [n.trim(), query.trim()].filter(Boolean).join('، ')); setQuery(''); }}>
+                <span><IconPlus size={14} stroke={2} /> Add “{query.trim()}” to the note</span>
+              </button>
             </div>
           )}
           {picked.length > 0 && (
@@ -133,6 +147,13 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
           )}
 
           <Keypad value={amount} onChange={setAmount} />
+          <BottomSheet open={showAll} onClose={() => setShowAll(false)} title="All items">
+            <div className="item-results all">
+              <ItemRows rows={items} picked={picked} onTap={(r) => tap(r.name, r.last!)} />
+            </div>
+            <p className="small muted" dir="auto" style={{ margin: '10px 0' }}>{picked.length ? `${pickedNote(picked, amount)} = ${formatMoney(minor, cur)}` : 'Tap everything you bought.'}</p>
+            <NeuButton primary block onClick={() => setShowAll(false)}>Done</NeuButton>
+          </BottomSheet>
           {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
           <div style={{ marginTop: 16 }}>
             <NeuButton primary block disabled={minor <= 0 || busy} onClick={() => save()}>{editing ? 'Save changes' : 'Save expense'}</NeuButton>
@@ -169,5 +190,22 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
         </>
       )}
     </BottomSheet>
+  );
+}
+
+/** Tappable item list: name, last price, and how many times it's in this expense. */
+function ItemRows({ rows, picked, onTap }: { rows: ItemRow[]; picked: Picked[]; onTap: (r: ItemRow) => void }) {
+  return (
+    <>
+      {rows.map((r) => {
+        const n = picked.filter((p) => p.name === r.name).length;
+        return (
+          <button key={r.name} type="button" className="item-row" dir="auto" onClick={() => onTap(r)}>
+            <span>{r.name}{n > 0 && <b> ×{n}</b>}</span>
+            <span className="muted">{toInput(r.last!)}</span>
+          </button>
+        );
+      })}
+    </>
   );
 }

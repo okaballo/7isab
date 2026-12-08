@@ -14,18 +14,34 @@ const toLatinDigits = (s: string) =>
   s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
 
 /** Spelling-insensitive form: drops tashkeel/tatweel, unifies alef/yaa/taa marbuta, "ال", plural "s", case. */
-export function normalize(name: string): string {
+/** Lowercase, no tashkeel/tatweel, one form of alef/yaa/taa marbuta, punctuation → spaces. */
+export function fold(name: string): string {
   return name
     .toLowerCase()
     .replace(/[ً-ْٰـ]/g, '')
     .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const stripAl = (w: string) => (w.startsWith('ال') && w.length > 3 ? w.slice(2) : w);
+
+/** Spelling-insensitive key: fold + drop "ال", plural "s", word order. */
+export function normalize(name: string): string {
+  return fold(name)
+    .split(' ')
     .filter(Boolean)
-    .map((w) => (w.startsWith('ال') && w.length > 3 ? w.slice(2) : w))
+    .map(stripAl)
     .map((w) => (/^[a-z]{4,}s$/.test(w) && !w.endsWith('ss') ? w.slice(0, -1) : w))
     .sort() // word order doesn't matter: "powder milk" = "milk powder"
     .join(' ');
+}
+
+/** Search-as-you-type: every typed word (or its start) appears somewhere in the name. */
+export function matches(name: string, query: string): boolean {
+  const n = fold(name);
+  return fold(query).split(' ').filter(Boolean).every((w) => n.includes(stripAl(w)));
 }
 
 export interface ParsedItem { name: string; price?: number }
