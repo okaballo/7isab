@@ -7,12 +7,12 @@ import { IconCheck, IconList, IconPlus, IconSearch, IconX } from '@tabler/icons-
 import type { Budget } from '../db/hooks';
 import { getLastEnvelope, setLastEnvelope } from '../db/hooks';
 import { addExpense, addExpenseWithTransfer, assignToEnvelope, updateExpense } from '../db/actions';
-import { formatMoney, toInput } from '../lib/money';
+import { formatAmount, formatMoney, toInput, toMinor } from '../lib/money';
 import { todayISO } from '../lib/period';
 import type { Expense } from '../lib/types';
 import { BottomSheet } from '../components/BottomSheet';
 import { evalAmount, Keypad } from '../components/Keypad';
-import { Chip, NeuButton } from '../components/ui';
+import { Chip, Field, NeuButton } from '../components/ui';
 
 export function AddExpense({ budget, initial, onClose }: { budget: Budget; initial: { envelopeId?: number; expense?: Expense }; onClose: () => void }) {
   const { envelopes, byId, period, settings } = budget;
@@ -31,13 +31,9 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
   const items = useLiveQuery(async () =>
     itemReport(await db.expenses.orderBy('date').reverse().limit(1000).toArray()).filter((r) => r.last), []) ?? [];
   const found = query.trim() ? items.filter((r) => matches(r.name, query)) : [];
-  const tap = (name: string, price: number) => {
-    setPicked((p) => [...p, { name, price }]);
-    setAmount((a) => {
-      const base = a.replace(/[−.]$/, ''); // a dangling "−" would subtract the item
-      return (base && !base.endsWith('+') ? `${base}+` : base) + toInput(price);
-    });
-  };
+  // Tapped items keep their own prices; the keypad is only for anything extra on top.
+  const tap = (name: string, price: number) => setPicked((p) => [...p, { name, price }]);
+  const [editIdx, setEditIdx] = useState<number | null>(null);
   const today = todayISO();
   const [date, setDate] = useState(editing?.date ?? (today < period.startDate ? period.startDate : today));
   const [stage, setStage] = useState<'form' | 'overdraw' | 'done'>('form');
@@ -45,7 +41,9 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
   const [error, setError] = useState('');
 
   const cur = settings.currency;
-  const minor = evalAmount(amount) ?? 0;
+  const itemsTotal = picked.reduce((a, p) => a + p.price, 0);
+  const typed = evalAmount(amount) ?? 0;
+  const minor = itemsTotal + typed;
   const isSum = /[+−]/.test(amount);
   const view = byId.get(envelopeId)!;
   // When editing within the same envelope, the old amount is already counted as spent.
@@ -55,7 +53,7 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
     .filter((v) => v.env.id !== envelopeId && v.stats.remaining >= shortfall && !(v.env.type === 'fixed' && !v.paid))
     .sort((a, b) => b.stats.remaining - a.stats.remaining);
 
-  const fullNote = [pickedNote(picked, amount), note.trim()].filter(Boolean).join('، ');
+  const fullNote = [pickedNote(picked), note.trim()].filter(Boolean).join('، ');
   const record = { periodId: period.id!, envelopeId, amount: minor, note: fullNote || undefined, date };
 
   const done = () => {
@@ -97,10 +95,17 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
     <BottomSheet open onClose={onClose} title={editing ? 'Edit expense' : 'Add expense'}>
       {stage === 'form' ? (
         <>
-          <div className="amount-display" aria-live="polite" aria-label={`Amount ${isSum ? `${amount} = ${minor / 100}` : amount || 0} ${cur}`}>
-            <span className="cur">{cur}</span>{amount || <span style={{ color: 'var(--green-300)' }}>0</span>}<span className="caret" aria-hidden />
-            {isSum && <span className="sum">= {formatMoney(minor, cur)}</span>}
-          </div>
+          {picked.length > 0 ? (
+            <div className="amount-display" aria-live="polite" aria-label={`Total ${minor / 100} ${cur}`}>
+              <span className="cur">{cur}</span>{formatAmount(minor)}
+              <span className="sum">Items {formatAmount(itemsTotal)} + typed {amount || '0'}<span className="caret" style={{ height: 14, verticalAlign: -2 }} aria-hidden /></span>
+            </div>
+          ) : (
+            <div className="amount-display" aria-live="polite" aria-label={`Amount ${isSum ? `${amount} = ${minor / 100}` : amount || 0} ${cur}`}>
+              <span className="cur">{cur}</span>{amount || <span style={{ color: 'var(--green-300)' }}>0</span>}<span className="caret" aria-hidden />
+              {isSum && <span className="sum">= {formatMoney(minor, cur)}</span>}
+            </div>
+          )}
           <p className="small muted" style={{ textAlign: 'center' }}>
             {view.env.name}: {formatMoney(Math.max(0, room), cur)} left
           </p>
@@ -138,12 +143,21 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
             </div>
           )}
           {picked.length > 0 && (
-            <div className="row small" style={{ gap: 8 }}>
-              <span dir="auto" className="muted">{pickedNote(picked, amount)}</span>
-              <button type="button" className="icon-btn" aria-label="Clear tapped items" onClick={() => { setPicked([]); setAmount(''); }}>
+            <div className="picked" aria-label="Items in this expense (tap to edit)">
+              {picked.map((p, i) => (
+                <button key={i} type="button" className="raised pressable picked-chip" dir="auto" onClick={() => setEditIdx(i)}>
+                  {p.name} <b>{formatAmount(p.price)}</b>
+                </button>
+              ))}
+              <button type="button" className="picked-chip" aria-label="Remove all items" onClick={() => setPicked([])}>
                 <IconX size={16} stroke={1.75} color="var(--green-500)" />
               </button>
             </div>
+          )}
+          {editIdx !== null && picked[editIdx] && (
+            <EditItemSheet item={picked[editIdx]} cur={cur} onClose={() => setEditIdx(null)}
+              onSave={(it) => setPicked((ps) => ps.map((p, i) => (i === editIdx ? it : p)))}
+              onRemove={() => setPicked((ps) => ps.filter((_, i) => i !== editIdx))} />
           )}
 
           <Keypad value={amount} onChange={setAmount} />
@@ -151,7 +165,7 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
             <div className="item-results all">
               <ItemRows rows={items} picked={picked} onTap={(r) => tap(r.name, r.last!)} />
             </div>
-            <p className="small muted" dir="auto" style={{ margin: '10px 0' }}>{picked.length ? `${pickedNote(picked, amount)} = ${formatMoney(minor, cur)}` : 'Tap everything you bought.'}</p>
+            <p className="small muted" dir="auto" style={{ margin: '10px 0' }}>{picked.length ? `${picked.length} item${picked.length === 1 ? '' : 's'} = ${formatMoney(itemsTotal, cur)}` : 'Tap everything you bought.'}</p>
             <NeuButton primary block onClick={() => setShowAll(false)}>Done</NeuButton>
           </BottomSheet>
           {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
@@ -207,5 +221,27 @@ function ItemRows({ rows, picked, onTap }: { rows: ItemRow[]; picked: Picked[]; 
         );
       })}
     </>
+  );
+}
+
+/** Change one tapped item's name or price, or remove it. */
+function EditItemSheet({ item, cur, onSave, onRemove, onClose }: { item: Picked; cur: string; onSave: (p: Picked) => void; onRemove: () => void; onClose: () => void }) {
+  const [name, setName] = useState(item.name);
+  const [price, setPrice] = useState(toInput(item.price));
+  const minor = toMinor(price);
+  const ok = name.trim().length > 0 && minor !== null && minor > 0;
+  return (
+    <BottomSheet open onClose={onClose} title="Edit item">
+      <div className="stack">
+        <Field label="Name"><input dir="auto" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label={`Price (${cur})`}>
+          <input inputMode="decimal" value={price} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setPrice(e.target.value.replace(/[^\d.,]/g, ''))} />
+        </Field>
+        <div className="sheet-actions">
+          <NeuButton block danger onClick={() => { onRemove(); onClose(); }}>Remove</NeuButton>
+          <NeuButton primary block disabled={!ok} onClick={() => { onSave({ name: name.trim(), price: minor! }); onClose(); }}>Save</NeuButton>
+        </div>
+      </div>
+    </BottomSheet>
   );
 }

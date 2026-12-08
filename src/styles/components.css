@@ -70,6 +70,9 @@
 .picker::-webkit-scrollbar { display: none; }
 .item-results { margin-top: 8px; max-height: 176px; overflow-y: auto; border-radius: var(--r-card); padding: 4px 0; }
 .item-results.all { max-height: 55vh; }
+.picked { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.picked-chip { min-height: 44px; padding: 0 14px; border-radius: var(--r-chip); font-size: 15px; color: var(--green-900); display: inline-flex; align-items: center; gap: 8px; }
+.picked-chip b { font-weight: 600; color: var(--green-700); }
 .item-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px; font-size: 15px; color: var(--green-900); text-align: start; }
 .item-row + .item-row { border-top: 1px solid var(--sand-300); }
 

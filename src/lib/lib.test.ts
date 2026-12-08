@@ -227,15 +227,10 @@ describe('keypad sums', () => {
 });
 
 describe('tapped items', () => {
-  const picked = [{ name: 'لبن بودرة', price: 12_000 }, { name: 'عيش', price: 2_000 }];
-  it('saves the prices from the keypad sum, including fixed ones', () => {
-    expect(pickedNote(picked, '120+20')).toBe('لبن بودرة 120، عيش 20');
-    expect(pickedNote(picked, '120+25')).toBe('لبن بودرة 120، عيش 25');
-    expect(pickedNote(picked, '50+120+20')).toBe('لبن بودرة 120، عيش 20'); // typed 50 first for something else
-  });
-  it('falls back to names when the sum no longer lines up', () => {
-    expect(pickedNote(picked, '140')).toBe('لبن بودرة، عيش');
-    expect(pickedNote(picked, '120+20−5')).toBe('لبن بودرة، عيش');
+  it('writes each item with its own price', () => {
+    expect(pickedNote([{ name: 'لبن بودرة', price: 16_000 }, { name: 'عيش', price: 2_050 }])).toBe('لبن بودرة 160، عيش 20.50');
+    expect(itemReport([{ amount: 18_050, note: pickedNote([{ name: 'لبن بودرة', price: 16_000 }, { name: 'عيش', price: 2_050 }]) }])
+      .map((r) => r.total)).toEqual([16_000, 2_050]);
   });
 });
 

@@ -1,5 +1,6 @@
 import { addDays, parseISO } from 'date-fns';
 import { iso } from './period';
+import { toInput } from './money';
 import type { Expense } from './types';
 
 /**
@@ -136,17 +137,5 @@ export function periodWeeks(startDate: string, endDate: string): { start: string
 
 export interface Picked { name: string; price: number }
 
-/**
- * Note text for tapped items. Their prices come from the last keypad terms (so a price you fixed with the keypad
- * is saved), when the sum is a plain "a+b+c". Otherwise names only: the report then splits the cost evenly.
- */
-export function pickedNote(picked: Picked[], amount: string): string {
-  const terms = amount.split('+');
-  const usable = !amount.includes('−') && terms.length >= picked.length;
-  return picked
-    .map((p, i) => {
-      const t = usable ? Number(terms[terms.length - picked.length + i]) : NaN;
-      return usable && t > 0 ? `${p.name} ${t}` : p.name;
-    })
-    .join('، ');
-}
+/** Note text for tapped items: "لبن بودرة 160، عيش 20" (each keeps its own price). */
+export const pickedNote = (picked: Picked[]) => picked.map((p) => `${p.name} ${toInput(p.price)}`).join('، ');
