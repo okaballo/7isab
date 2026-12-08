@@ -1,6 +1,6 @@
-import { addDays, format, parseISO } from 'date-fns';
+import { addDays, addMonths, format, parseISO } from 'date-fns';
 import { db, TABLES } from './schema';
-import { envelopeStats } from '../lib/budget';
+import { envelopeStats, unassigned } from '../lib/budget';
 import { periodFor, todayISO, iso } from '../lib/period';
 import { applyRollover, leftover, type PlanItem, type RolloverMode } from '../lib/rollover';
 import type { Debt, Envelope, Expense, Period } from '../lib/types';
@@ -29,6 +29,14 @@ export async function addExpenseWithTransfer(e: Omit<Expense, 'id' | 'createdAt'
   await db.transaction('rw', db.expenses, db.transfers, async () => {
     await addTransfer(e.periodId, fromEnvelopeId, e.envelopeId, moveAmount, e.date);
     await addExpense(e);
+  });
+}
+
+/** Raise an envelope's plan by `amount` taken from unassigned money. */
+export async function assignToEnvelope(envelopeId: number, amount: number) {
+  await db.transaction('rw', db.envelopes, async () => {
+    const env = (await db.envelopes.get(envelopeId))!;
+    await db.envelopes.update(envelopeId, { planned: env.planned + amount });
   });
 }
 
@@ -65,28 +73,71 @@ export async function updateSettings(patch: { currency?: string; incomeDay?: num
   });
 }
 
-/** Close the active period, carry money over, open the period containing today with last month's plan. */
-export async function startNewPeriod(income: number, mode: RolloverMode) {
-  await db.transaction('rw', db.settings, db.periods, db.envelopes, db.expenses, db.transfers, async () => {
-    const settings = (await db.settings.get('singleton'))!;
+/**
+ * Close the active period and open a new one starting the day the money arrived (`startDate`, default today).
+ * Money doesn't come on a fixed day, so the old month ends the day before, early or late.
+ * Expenses already logged on/after `startDate` move to the new month (matched by envelope name).
+ */
+export async function startNewPeriod(income: number, mode: RolloverMode, startDate = todayISO()) {
+  await db.transaction('rw', db.periods, db.envelopes, db.expenses, db.transfers, async () => {
     const old = (await db.periods.where('status').equals('active').first())!;
-    const [envs, exps, trs] = await Promise.all([
+    if (startDate <= old.startDate) throw new Error('The new month has to start after the current one started.');
+    const [envs, allExps, trs] = await Promise.all([
       db.envelopes.where('periodId').equals(old.id!).sortBy('order'),
       db.expenses.where('periodId').equals(old.id!).toArray(),
       db.transfers.where('periodId').equals(old.id!).toArray(),
     ]);
+    const exps = allExps.filter((e) => e.date < startDate);
+    const moving = allExps.filter((e) => e.date >= startDate);
     const items = envs.map((env) => ({ env, remaining: envelopeStats(env, exps, trs).remaining }));
-    const left = leftover(items);
+    const left = leftover(items) + Math.max(0, unassigned(old.income + old.carryover, envs));
     const savingsBalance = Math.max(0, items.find((i) => i.env.isSavings)?.remaining ?? 0);
     // Savings keeps only its balance; any income the user planned into it last month is re-planned below as normal.
     const plan = applyRollover(envs.map(({ id: _i, periodId: _p, ...rest }) => rest), left, mode, savingsBalance);
 
-    await db.periods.update(old.id!, { status: 'closed' });
-    // Called once today is past the old end; if months were skipped, jump straight to the current period.
-    const start = periodFor(todayISO(), settings.incomeDay);
-    const periodId = await db.periods.add({ ...start, income, carryover: left + savingsBalance, status: 'active' });
+    await db.periods.update(old.id!, { status: 'closed', endDate: iso(addDays(parseISO(startDate), -1)) });
+    const endDate = iso(addDays(addMonths(parseISO(startDate), 1), -1));
+    const periodId = await db.periods.add({ startDate, endDate, income, carryover: left + savingsBalance, status: 'active' });
     // If the income changed, the difference shows as "unassigned" in the plan editor.
-    await db.envelopes.bulkAdd(plan.map((p, i) => ({ ...p, order: i, periodId })));
+    const ids = await db.envelopes.bulkAdd(plan.map((p, i) => ({ ...p, order: i, periodId })), { allKeys: true });
+    const byName = new Map(plan.map((p, i) => [p.name, ids[i] as number]));
+    const oldName = new Map(envs.map((e) => [e.id!, e.name]));
+    for (const e of moving) {
+      const envelopeId = byName.get(oldName.get(e.envelopeId)!);
+      if (envelopeId) await db.expenses.update(e.id!, { periodId, envelopeId });
+    }
+  });
+}
+
+/** Money hasn't arrived yet: keep the current month open another week. */
+export async function extendPeriod(period: Period) {
+  await db.periods.update(period.id!, { endDate: iso(addDays(parseISO(todayISO()), 6)) });
+}
+
+/* ---------- Savings: a separate account, kept as the savings envelope ---------- */
+
+async function savingsEnvelope(periodId: number): Promise<Envelope> {
+  const envs = await db.envelopes.where('periodId').equals(periodId).toArray();
+  const found = envs.find((e) => e.isSavings);
+  if (found) return found;
+  const env: Envelope = { periodId, name: 'Savings', icon: 'pig-money', type: 'flexible', planned: 0, order: envs.length, isSavings: true };
+  env.id = await db.envelopes.add(env);
+  return env;
+}
+
+/**
+ * Change the savings balance by `amount` (negative = take out).
+ * outside: money that was never part of this month (savings you already had) — it doesn't touch this month's money.
+ * Otherwise it comes from / goes back to this month's unassigned money.
+ */
+export async function changeSavings(period: Period, amount: number, outside = false) {
+  await db.transaction('rw', db.periods, db.envelopes, async () => {
+    const env = await savingsEnvelope(period.id!);
+    await db.envelopes.update(env.id!, { planned: env.planned + amount });
+    if (outside) {
+      const p = (await db.periods.get(period.id!))!;
+      await db.periods.update(p.id!, { carryover: p.carryover + amount });
+    }
   });
 }
 

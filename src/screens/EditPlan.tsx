@@ -14,7 +14,7 @@ export function EditPlan({ budget }: { budget: Budget }) {
   const [error, setError] = useState('');
   const incomeMinor = toMinor(income);
   const total = (incomeMinor ?? 0) + period.carryover;
-  const ok = incomeMinor !== null && incomeMinor > 0 && items.length > 0 && draftUnassigned(total, items) === 0;
+  const ok = incomeMinor !== null && incomeMinor > 0 && items.length > 0 && (draftUnassigned(total, items) ?? -1) >= 0;
 
   const save = async () => {
     const plan = fromDrafts(items);

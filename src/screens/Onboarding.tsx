@@ -21,7 +21,7 @@ export function Onboarding() {
 
   const incomeMinor = toMinor(income);
   const step1Ok = !!incomeMinor && incomeMinor > 0 && currency.trim().length > 0;
-  const balanced = incomeMinor !== null && draftUnassigned(incomeMinor, items) === 0 && items.length > 0;
+  const balanced = incomeMinor !== null && (draftUnassigned(incomeMinor, items) ?? -1) >= 0 && items.length > 0;
 
   const finish = async () => {
     const plan = fromDrafts(items);
@@ -55,7 +55,7 @@ export function Onboarding() {
       {step === 1 && incomeMinor !== null && (
         <section>
           <h1 style={{ fontSize: 22, fontWeight: 600 }}>Split it into envelopes</h1>
-          <p className="muted" style={{ fontSize: 14, margin: '6px 0 14px' }}>Rename, add, delete or change icons. Assign exactly your income: no planning money you don't have.</p>
+          <p className="muted" style={{ fontSize: 14, margin: '6px 0 14px' }}>Rename, add, delete or change icons. Not sure yet? Leave amounts empty. Unassigned money is still spendable and you can assign it later.</p>
           <div className="sticky-status"><UnassignedLine total={incomeMinor} items={items} currency={currency} /></div>
           <PlanEditor items={items} onChange={setItems} />
           <div className="sheet-actions">
@@ -70,7 +70,7 @@ export function Onboarding() {
           <h1 style={{ fontSize: 22, fontWeight: 600 }}>Fixed or flexible?</h1>
           <p className="muted" style={{ fontSize: 14, margin: '6px 0 14px' }}>Fixed envelopes (rent, bills) are paid once and show “Paid”. Flexible ones are spent bit by bit and set your daily safe-to-spend.</p>
           <PlanEditor items={items} onChange={setItems} showType showAmounts={false} />
-          {!balanced && <p className="error" style={{ marginTop: 12 }}>Your envelopes no longer add up to your income. Go back and fix the amounts.</p>}
+          {!balanced && <p className="error" style={{ marginTop: 12 }}>Your envelopes add up to more than your income. Go back and fix the amounts.</p>}
           <div className="sheet-actions">
             <NeuButton block onClick={() => setStep(1)}>Back</NeuButton>
             <NeuButton primary block disabled={!balanced} onClick={finish}>Start budgeting</NeuButton>

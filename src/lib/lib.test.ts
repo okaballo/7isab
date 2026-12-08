@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { formatAmount, formatMoney, toMinor } from './money';
 import { daysLeft, elapsedFraction, periodFor } from './period';
-import { envelopeStats, safeToSpend, unassigned } from './budget';
+import { envelopeStats, safeToSpend, todayAllowance, unassigned } from './budget';
 import { buildAlerts, envelopeStatus } from './alerts';
 import { applyRollover, leftover, type PlanItem } from './rollover';
 import { insights } from './insights';
+import { evalAmount, pressKey } from '../components/Keypad';
+import { itemReport, normalize, parseNote, periodWeeks } from './items';
 import type { Envelope } from './types';
 
 const env = (o: Partial<Envelope> = {}): Envelope => ({
@@ -75,6 +77,16 @@ describe('budget math', () => {
     expect(safeToSpend([55_000, 34_000, 8_000], 11)).toBe(8_800);
     expect(safeToSpend([100_000, -50_000], 10)).toBe(10_000);
     expect(safeToSpend([0], 0)).toBe(0);
+  });
+  it("today's allowance stays fixed while spending today", () => {
+    // Start of day: 1,600 across flexible envelopes, 11 days left → 145/day.
+    expect(todayAllowance([{ remaining: 100_000, spentToday: 0 }, { remaining: 60_000, spentToday: 0 }], 11))
+      .toEqual({ allowance: 14_500, spentToday: 0, leftToday: 14_500 });
+    // Spend the whole 145 today: allowance unchanged, 0 left today.
+    expect(todayAllowance([{ remaining: 85_500, spentToday: 14_500 }, { remaining: 60_000, spentToday: 0 }], 11))
+      .toEqual({ allowance: 14_500, spentToday: 14_500, leftToday: 0 });
+    // Overspend by 55.
+    expect(todayAllowance([{ remaining: 80_000, spentToday: 20_000 }, { remaining: 60_000, spentToday: 0 }], 11).leftToday).toBe(-5_500);
   });
   it('unassigned', () => {
     expect(unassigned(800_000, [{ planned: 500_000 }, { planned: 300_000 }])).toBe(0);
@@ -158,5 +170,51 @@ describe('insights', () => {
     // Current month still under plan: past streak still reported.
     const withCurrent = insights([p('Sep', 230_000, 60_000), p('Oct', 230_000, 60_000), p('Nov', 100_000, 20_000)], 'EGP');
     expect(withCurrent[0]).toMatch(/^Food went over plan 2 months in a row/);
+  });
+});
+
+describe('item report', () => {
+  it('groups Arabic spelling variants, typos and word order', () => {
+    expect(normalize('اللبن البودرة')).toBe(normalize('لبن بودره'));
+    expect(normalize('أرز')).toBe(normalize('ارز'));
+    expect(normalize('Powder milks')).toBe(normalize('milk powder'));
+    const r = itemReport([
+      { amount: 12_000, note: 'لبن بودرة' },
+      { amount: 14_000, note: 'لبن البودره، عيش ٢٠' },
+      { amount: 5_000, note: 'عيش و جبنة' },
+      { amount: 3_000, note: 'coffee' },
+      { amount: 3_000, note: 'cofee' },
+      { amount: 999, note: undefined },
+    ]);
+    expect(r[0]).toEqual({ name: 'لبن بودرة', count: 2, total: 24_000, estimated: false });
+    const bread = r.find((x) => x.name === 'عيش')!;
+    expect(bread).toEqual({ name: 'عيش', count: 2, total: 2_000 + 2_500, estimated: true });
+    expect(r.find((x) => x.name === 'coffee')).toMatchObject({ count: 2, total: 6_000 });
+  });
+  it('parses prices and currency words', () => {
+    expect(parseNote('milk 25 EGP + bread 5')).toEqual([{ name: 'milk', price: 2_500 }, { name: 'bread', price: 500 }]);
+    expect(parseNote('سكر ٣٠ جنيه')).toEqual([{ name: 'سكر', price: 3_000 }]);
+  });
+  it('splits a period into weeks', () => {
+    const w = periodWeeks('2026-11-01', '2026-11-30');
+    expect(w.length).toBe(5);
+    expect(w[0]).toEqual({ start: '2026-11-01', end: '2026-11-07' });
+    expect(w[4]).toEqual({ start: '2026-11-29', end: '2026-11-30' });
+  });
+});
+
+describe('keypad sums', () => {
+  const type = (keys: string[]) => keys.reduce(pressKey, '');
+  it('adds and subtracts', () => {
+    expect(evalAmount('60+20.5−5')).toBe(7_550);
+    expect(evalAmount('60+')).toBe(6_000);
+    expect(evalAmount('10−20')).toBeNull();
+    expect(evalAmount('')).toBeNull();
+  });
+  it('builds expressions key by key', () => {
+    expect(type(['+'])).toBe('');
+    expect(type(['6', '0', '+', '−', '2', '0'])).toBe('60−20');
+    expect(type(['1', '.', '5', '5', '5', '+', '0', '7'])).toBe('1.55+7');
+    expect(type(['6', '0', '+', '2', '0', '='])).toBe('80');
   });
 });

@@ -21,7 +21,8 @@ export function envelopeStatus(env: Envelope, s: EnvelopeStats, elapsed: number)
 export const isRed = (st: Status) => st !== 'ok';
 
 export interface Alert {
-  envelopeId: number;
+  /** Missing for alerts not tied to one envelope (e.g. today's overspend). */
+  envelopeId?: number;
   status: Exclude<Status, 'ok'>;
   message: string;
 }

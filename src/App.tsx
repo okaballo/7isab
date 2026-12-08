@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useState } from 'react';
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useBudget, useSettings } from './db/hooks';
 import { todayISO } from './lib/period';
 import type { Expense } from './lib/types';
+import type { Budget } from './db/hooks';
 import { BottomNav } from './components/BottomNav';
 import { Onboarding } from './screens/Onboarding';
 import { Home } from './screens/Home';
@@ -41,6 +42,7 @@ export default function App() {
           <Route path="/debts" element={<Debts budget={budget} />} />
           <Route path="/settings" element={<Settings budget={budget} />} />
           <Route path="/plan" element={<EditPlan budget={budget} />} />
+          <Route path="/new-month" element={<NewMonthRoute budget={budget} />} />
           <Route path="/envelope/:id" element={<EnvelopeDetail budget={budget} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -49,4 +51,9 @@ export default function App() {
       </AddCtx.Provider>
     </HashRouter>
   );
+}
+
+function NewMonthRoute({ budget }: { budget: Budget }) {
+  const nav = useNavigate();
+  return <NewPeriod budget={budget} onDone={() => nav('/', { replace: true })} />;
 }

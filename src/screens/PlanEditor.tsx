@@ -40,10 +40,10 @@ export function draftUnassigned(total: number, items: DraftItem[]): number | nul
 export function UnassignedLine({ total, items, currency }: { total: number; items: DraftItem[]; currency: string }) {
   const u = draftUnassigned(total, items);
   if (u === null) return <p className="error" role="status">Each envelope needs a name and a valid amount.</p>;
-  const ok = u === 0;
+  const ok = u >= 0;
   return (
     <p role="status" style={{ fontSize: 14, fontWeight: 600, color: ok ? 'var(--green-700)' : 'var(--red-text-2)' }}>
-      {ok ? 'Fully assigned ✓' : u > 0 ? `Unassigned: ${formatMoney(u, currency)}` : `Over-assigned by ${formatMoney(-u, currency)}`}
+      {u === 0 ? 'Fully assigned ✓' : u > 0 ? `Not assigned yet: ${formatMoney(u, currency)} (fine, assign it as you go)` : `Over-assigned by ${formatMoney(-u, currency)}`}
     </p>
   );
 }

@@ -7,6 +7,8 @@ import { insights, type PeriodSummary } from '../lib/insights';
 import { formatAmount } from '../lib/money';
 import { shortLabel } from '../lib/period';
 import { NeuCard, ProgressBar } from '../components/ui';
+import { useLocation } from 'react-router-dom';
+import { ItemsReport, type ReportRef } from './ItemsReport';
 
 /** Current period + up to 3 before it, oldest first. */
 function useHistory(currentStart: string) {
@@ -35,6 +37,7 @@ export function Insights({ budget }: { budget: Budget }) {
   const tips = insights(history, cur);
   const now = budget.envelopes.filter((v) => !v.env.isSavings);
   const past = history.slice(0, -1);
+  const initial = (useLocation().state as { report?: ReportRef } | null)?.report;
 
   return (
     <main className="screen">
@@ -46,7 +49,9 @@ export function Insights({ budget }: { budget: Budget }) {
         </NeuCard>
       ))}
 
-      <h2 className="section-title" style={{ margin: '8px 0 12px' }}>This month: spent vs plan</h2>
+      <ItemsReport budget={budget} initial={initial} />
+
+      <h2 className="section-title" style={{ margin: '24px 0 12px' }}>This month: spent vs plan</h2>
       <NeuCard>
         {now.map((v) => {
           const over = v.stats.spent > v.stats.available;

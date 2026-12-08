@@ -3,12 +3,12 @@ import { createPortal } from 'react-dom';
 import { IconCheck } from '@tabler/icons-react';
 import type { Budget } from '../db/hooks';
 import { getLastEnvelope, setLastEnvelope } from '../db/hooks';
-import { addExpense, addExpenseWithTransfer, updateExpense } from '../db/actions';
-import { formatMoney, toInput, toMinor } from '../lib/money';
+import { addExpense, addExpenseWithTransfer, assignToEnvelope, updateExpense } from '../db/actions';
+import { formatMoney, toInput } from '../lib/money';
 import { todayISO } from '../lib/period';
 import type { Expense } from '../lib/types';
 import { BottomSheet } from '../components/BottomSheet';
-import { Keypad } from '../components/Keypad';
+import { evalAmount, Keypad } from '../components/Keypad';
 import { Chip, NeuButton } from '../components/ui';
 
 export function AddExpense({ budget, initial, onClose }: { budget: Budget; initial: { envelopeId?: number; expense?: Expense }; onClose: () => void }) {
@@ -25,9 +25,11 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
   const [date, setDate] = useState(editing?.date ?? (today < period.startDate ? period.startDate : today));
   const [stage, setStage] = useState<'form' | 'overdraw' | 'done'>('form');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const cur = settings.currency;
-  const minor = toMinor(amount) ?? 0;
+  const minor = evalAmount(amount) ?? 0;
+  const isSum = /[+−]/.test(amount);
   const view = byId.get(envelopeId)!;
   // When editing within the same envelope, the old amount is already counted as spent.
   const room = view.stats.remaining + (editing && editing.envelopeId === envelopeId ? editing.amount : 0);
@@ -44,11 +46,13 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
     setTimeout(onClose, 650);
   };
 
-  const save = async (opts?: { from?: number; force?: boolean }) => {
+  const save = async (opts?: { from?: number; force?: boolean; assign?: boolean }) => {
     if (minor <= 0 || busy) return;
     if (!opts && shortfall > 0) return setStage('overdraw');
     setBusy(true);
+    setError('');
     try {
+      if (opts?.assign) await assignToEnvelope(envelopeId, shortfall);
       if (opts?.from) {
         await addExpenseWithTransfer(record, opts.from, shortfall); // only offered for new expenses
       } else if (editing) {
@@ -57,6 +61,8 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
         await addExpense(record);
       }
       done();
+    } catch (e) {
+      setError(`Couldn't save: ${(e as Error).message}. Reload the app and try again.`);
     } finally {
       setBusy(false);
     }
@@ -73,8 +79,9 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
     <BottomSheet open onClose={onClose} title={editing ? 'Edit expense' : 'Add expense'}>
       {stage === 'form' ? (
         <>
-          <div className="amount-display" aria-live="polite" aria-label={`Amount ${amount || 0} ${cur}`}>
+          <div className="amount-display" aria-live="polite" aria-label={`Amount ${isSum ? `${amount} = ${minor / 100}` : amount || 0} ${cur}`}>
             <span className="cur">{cur}</span>{amount || <span style={{ color: 'var(--green-300)' }}>0</span>}<span className="caret" aria-hidden />
+            {isSum && <span className="sum">= {formatMoney(minor, cur)}</span>}
           </div>
           <p className="small muted" style={{ textAlign: 'center' }}>
             {view.env.name}: {formatMoney(Math.max(0, room), cur)} left
@@ -87,12 +94,13 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
           </div>
 
           <div style={{ display: 'flex', gap: 10 }}>
-            <input aria-label="Note" placeholder="Note (optional)" value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
+            <input aria-label="Note" placeholder="What? e.g. لبن 60، عيش 20" dir="auto" value={note} maxLength={80} onChange={(e) => setNote(e.target.value)} />
             <input aria-label="Date" type="date" value={date} min={period.startDate} max={period.endDate} style={{ width: 150 }}
               onChange={(e) => e.target.value && setDate(e.target.value)} />
           </div>
 
           <Keypad value={amount} onChange={setAmount} />
+          {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
           <div style={{ marginTop: 16 }}>
             <NeuButton primary block disabled={minor <= 0 || busy} onClick={() => save()}>{editing ? 'Save changes' : 'Save expense'}</NeuButton>
           </div>
@@ -101,18 +109,26 @@ export function AddExpense({ budget, initial, onClose }: { budget: Budget; initi
         <>
           <p style={{ fontSize: 15, lineHeight: 1.45 }}>
             This puts <b>{view.env.name}</b> {formatMoney(shortfall, cur)} over its limit.
-            {donors.length > 0 ? ' Move money from another envelope instead?' : ' No other envelope has enough left to cover it.'}
+            {budget.unassigned >= shortfall || donors.length > 0 ? ' Cover it instead?' : ' No other envelope or unassigned money can cover it.'}
           </p>
           {/* Moving money for an edited expense is done separately via Move money; only new expenses offer it inline. */}
+          {budget.unassigned >= shortfall && (
+            <div style={{ marginTop: 16 }}>
+              <NeuButton primary block disabled={busy} onClick={() => save({ assign: true })}>
+                Use {formatMoney(shortfall, cur)} of unassigned money ({formatMoney(budget.unassigned, cur)} left)
+              </NeuButton>
+            </div>
+          )}
           {!editing && donors.length > 0 && (
             <div className="stack" style={{ marginTop: 16 }}>
               {donors.slice(0, 3).map((d, i) => (
-                <NeuButton key={d.env.id} primary={i === 0} block disabled={busy} onClick={() => save({ from: d.env.id })}>
+                <NeuButton key={d.env.id} primary={i === 0 && budget.unassigned < shortfall} block disabled={busy} onClick={() => save({ from: d.env.id })}>
                   Move {formatMoney(shortfall, cur)} from {d.env.name} ({formatMoney(d.stats.remaining, cur)} left)
                 </NeuButton>
               ))}
             </div>
           )}
+          {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
           <div className="sheet-actions">
             <NeuButton block onClick={() => setStage('form')}>Back</NeuButton>
             <NeuButton block danger disabled={busy} onClick={() => save({ force: true })}>Spend anyway</NeuButton>
